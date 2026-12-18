@@ -1,334 +1,378 @@
-import { Component, ElementRef, OnInit, ViewChild } from '@angular/core';
-import * as d3 from 'd3';
+import { AfterViewInit, ChangeDetectorRef, Component, ElementRef, OnDestroy, ViewChild, ViewEncapsulation } from '@angular/core';
+import { categoryImage, CategoryStyle, ChartOptions, paletteColor, palettes, RaceChart, RaceData } from './race-chart';
+import { blankDraft, DataDraft, dateLabel, Field, fields, ImageSlot, readDelimited, readLegacyJson, validateDraft } from './race-data';
 
-interface CurrencyRate {
-  date: string;
-  name: string;
-  code: string;
-  value: number;
-  image: string;
-}
+const sampleTitle = '1 USD vs. Weakest Currency';
+const sampleUrl = 'assets/data/data.csv';
+const pageSize = 10;
+const initialOptions: ChartOptions = {
+  count: 12,
+  palette: 'Bright',
+  spacing: 'Comfortable',
+  valuePlacement: 'Outside',
+  numberFormat: 'Auto',
+  units: '',
+  showImages: true,
+  shortLabels: false,
+};
 
 @Component({
   selector: 'app-root',
-  template: `
-  <div class="text-center d-flex align-items-center justify-content-center mt-4">
-    <span class="fs-1 fw-bold pb-2 title"
-          style="background: linear-gradient(to right, #f37d17 0%, #fbd735 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">
-          &nbsp; 1 USD vs. Weakest Currency
-    </span>
-  </div>
-  <div id="chart" class="w-100 h-100" #chart></div>
-  `
+  templateUrl: './app.component.html',
+  encapsulation: ViewEncapsulation.None,
 })
-export class AppComponent implements OnInit {
+export class AppComponent implements AfterViewInit, OnDestroy {
+  @ViewChild('chart', { static: true }) private chartElement!: ElementRef<SVGSVGElement>;
 
-  @ViewChild('chart', { static: true }) myElementRef: ElementRef | any;
+  protected readonly sampleUrl = sampleUrl;
+  protected readonly fields = fields;
+  protected readonly paletteNames = Object.keys(palettes) as ChartOptions['palette'][];
+  protected readonly imageSlots = [
+    { key: 'startImage', label: 'Start image' },
+    { key: 'endImage', label: 'End image' },
+  ] as const;
+  protected readonly speeds = [
+    { label: 'Slower', value: 0.5 },
+    { label: 'Normal', value: 1 },
+    { label: 'Faster', value: 2 },
+  ];
+  protected readonly options = { ...initialOptions };
+  protected readonly styles = new Map<string, CategoryStyle>();
+  protected title = sampleTitle;
+  protected dateFormat = 'Auto';
+  protected speed = 1;
+  protected position = 0;
+  protected start = 0;
+  protected end = 0;
+  protected playing = false;
+  protected tab: 'data' | 'chart' = 'data';
+  protected draft = blankDraft();
+  protected validation = validateDraft(this.draft);
+  protected chartData?: RaceData;
+  protected activeSource = '';
+  protected category = '';
+  protected showTable = false;
+  protected showPaste = false;
+  protected page = 0;
+  protected loading = false;
+  protected dragging = false;
+  protected dataMessage = '';
+  protected imageMessage = '';
+  private sampleText?: string;
+  private request = 0;
+  private chart!: RaceChart;
+  private observer?: ResizeObserver;
+  private animation?: number;
+  private previousTime?: number;
 
-  constructor() { }
+  constructor(private readonly changeDetector: ChangeDetectorRef) {}
 
-  async ngOnInit() {
-    const chartElement: HTMLElement = this.myElementRef.nativeElement;
-    const width: number = chartElement.offsetWidth;
-    const margin = { top: 16, right: 200, bottom: 6, left: 100 };
-    const barSize: number = 48; // height of the bars
-    const n: number = 12; // number of bars in race
-    const k: number = 10; // DO NOT UPDATE
-    const duration: number =250;
-    const height: number = margin.top + barSize * n + margin.bottom;
-
-    // load json and init data
-    d3.json<CurrencyRate[]>('assets/data/data.json').then((data) => {
-      if (!data) return;
-
-      this.draw(
-        data,
-        chartElement,
-        width,
-        height,
-        margin,
-        barSize,
-        n,
-        k,
-        duration
-      );
-    });
+  ngAfterViewInit(): void {
+    this.chart = new RaceChart(this.chartElement.nativeElement);
+    this.observer = new ResizeObserver(() => this.draw());
+    this.observer.observe(this.chartElement.nativeElement);
+    queueMicrotask(() => void this.loadSample());
   }
 
-  async draw(
-    data: CurrencyRate[],
-    chartElement: HTMLElement,
-    width: number,
-    height: number,
-    margin: any,
-    barSize: number,
-    n: number,
-    k: number,
-    duration: number
-  ) {
-    const keyframes: any = [];
-    const formatNumber = d3.format(',d');
-    const formatDate = d3.utcFormat('%Y');
-    const x = d3.scaleLinear([0, 1], [margin.left, width - margin.right]);
-    const y = d3
-      .scaleBand()
-      .domain(d3.range(n + 1) as any)
-      .rangeRound([margin.top, margin.top + barSize * (n + 1 + 0.1)])
-      .padding(0.1);
-    const names = new Set(data.map((d) => d.name));
-    const datevalues = Array.from(
-      d3.rollup(
-        data,
-        ([d]) => +d.value,
-        (d) => d.date,
-        (d) => d.name
-      )
-    )
-      .map(([date, data]: any) => [new Date(date), data])
-      .sort(([a]: any, [b]: any) => d3.ascending(a, b));
+  ngOnDestroy(): void {
+    this.request++;
+    this.pause();
+    this.observer?.disconnect();
+    for (const style of this.styles.values()) this.releaseImages(style);
+  }
 
-    const images = new Map(data.map((d) => [d.name, `assets/images/${d.image}`]));
-    const codes = new Map(data.map((d) => [d.name, d.code]));
-    const usedColors = new Set<string>();
-    const nameframes = d3.groups(
-      keyframe().flatMap(([, data]: any) => data),
-      (d: any) => d.name
-    );
-    const prev = new Map(
-      nameframes.flatMap(([, data]: any) => d3.pairs(data, (a, b) => [b, a]))
-    );
-    const next = new Map(nameframes.flatMap(([, data]: any) => d3.pairs(data)));
-    const svg = d3.create('svg').attr('viewBox', [0, 0, width, height]);
-    const updateBars = bars(svg);
-    const updateAxis = axis(svg);
-    const updateImages_l = images_left(svg);
-    const updateLabels = labels(svg);
-    const updateTicker = ticker(svg);
-    chartElement.appendChild(svg.node()!);
-
-    for (const keyframe of keyframes) {
-      const transition = svg
-        .transition()
-        .duration(duration)
-        .ease(d3.easeLinear);
-
-      // Extract the top bar’s value.
-      x.domain([0, keyframe[1][0].value]);
-      updateAxis(keyframe, transition);
-      updateBars(keyframe, transition);
-      updateImages_l(keyframe, transition);
-      updateLabels(keyframe, transition);
-      updateTicker(keyframe, transition);
-      await transition.end();
-    }
-
-    function rank(value: any) {
-      const data: any = Array.from(names, (name) => ({
-        name,
-        value: value(name),
-        code: codes.get(name),
-        image: images.get(name)
-      }));
-      data.sort((a: any, b: any) => d3.descending(a.value, b.value));
-      for (let i = 0; i < data.length; ++i) data[i].rank = Math.min(n, i);
-      return data;
-    }
-
-    function keyframe() {
-      let ka, a: any, kb, b: any;
-      for ([[ka, a], [kb, b]] of d3.pairs(datevalues)) {
-        for (let i = 0; i < k; ++i) {
-          const t = i / k;
-          keyframes.push([
-            new Date(ka * (1 - t) + kb * t),
-            rank(
-              (name: any) => (a.get(name) || 0) * (1 - t) + (b.get(name) || 0) * t
-            ),
-          ]);
-        }
+  protected async loadSample(): Promise<void> {
+    const request = this.beginImport();
+    try {
+      if (this.sampleText === undefined) {
+        const response = await fetch(sampleUrl);
+        if (!response.ok) throw new Error('The currency sample could not be loaded.');
+        this.sampleText = await response.text();
       }
-      keyframes.push([new Date(kb), rank((name: any) => b.get(name) || 0)]);
-      return keyframes;
+      if (request !== this.request) return;
+      this.setDraft(readDelimited(this.sampleText, 'Currency sample'), false);
+      this.applyData(true);
+    } catch {
+      if (request === this.request) this.dataMessage = 'The currency sample could not be loaded. Try again or upload a CSV.';
+    } finally {
+      this.finishImport(request);
     }
+  }
 
-    function bars(svg: any) {
-      let bar = svg.append('g').attr('fill-opacity', 0.6).selectAll('rect');
+  protected chooseFile(input: HTMLInputElement, json = false): void {
+    const file = input.files?.[0];
+    input.value = '';
+    if (file) void this.importFile(file, json);
+  }
 
-      return ([date, data]: any, transition: any) =>
-      (bar = bar
-        .data(data.slice(0, n), (d: any) => d.name)
-        .join(
-          (enter: any) =>
-            enter
-              .append('rect')
-              .attr('fill', color)
-              .attr('height', y.bandwidth())
-              .attr('x', x(0))
-              .attr('y', (d: any) => y((prev.get(d) || d).rank))
-              .attr('width', (d: any) => x((prev.get(d) || d).value) - x(0)),
-          (update: any) => update,
-          (exit: any) =>
-            exit
-              .transition(transition)
-              .remove()
-              .attr('y', (d: any) => y((next.get(d) || d).rank))
-              .attr('width', (d: any) => x((next.get(d) || d).value) - x(0))
-        )
-        .call((bar: any) =>
-          bar
-            .transition(transition)
-            .attr('y', (d: any) => y(d.rank))
-            .attr('width', (d: any) => x(d.value) - x(0))
-        ));
-    }
+  protected dropFile(event: DragEvent): void {
+    event.preventDefault();
+    this.dragging = false;
+    const file = event.dataTransfer?.files[0];
+    if (file) void this.importFile(file);
+  }
 
-    function images_left(svg: any) {
-      let image = svg.append("g")
-        .selectAll("image");
-
-      return ([date, data]: any, transition: any) => image = image
-        .data(data.slice(0, n), (d: any) => d.name)
-        .join(
-          (enter: any) => enter.append("svg:image")
-            .attr("xlink:href", (d: any) => d.image)
-            .attr("height", y.bandwidth())
-            .attr("transform", (d: any) => `translate(${margin.left - barSize},${y((prev.get(d) || d).rank)})`)
-            .text((d: any) => d.name),
-          (update: any) => update.attr("xlink:href", (d: any) => d.image),
-          (exit: any) => exit.transition(transition).remove()
-            .attr("transform", (d: any) => `translate(${margin.left - barSize},${y((next.get(d) || d).rank)})`)
-        )
-        .call((bar: any) => bar.transition(transition)
-          .attr("transform", (d: any) => `translate(${margin.left - barSize},${y(d.rank)})`));
-    }
-
-    function labels(svg: any) {
-      let label = svg
-        .append('g')
-        .style('font', 'bold 12px var(--bs-font-sans-serif)')
-        .style('font-variant-numeric', 'tabular-nums')
-        .attr('text-anchor', 'start') // 'end' for inside & 'start' for outside
-        .selectAll('text');
-
-      return ([date, data]: any, transition: any) =>
-      (label = label
-        .data(data.slice(0, n), (d: any) => d.name)
-        .join(
-          (enter: any) =>
-            enter
-              .append('text')
-              .attr(
-                'transform',
-                (d: any) =>
-                  `translate(${x((prev.get(d) || d).value)},${y(
-                    (prev.get(d) || d).rank
-                  )})`
-              )
-              .attr('y', y.bandwidth() / 2)
-              //.attr('x', -6) // Lables at the end & inside the bar
-              .attr("x", 2) // Lables at the end & outside the bar
-              .attr('dy', '-0.25em')
-              .text((d: any) => d.name)
-              .call((text: any) =>
-                text
-                  .append('tspan')
-                  .attr('fill-opacity', 0.7)
-                  .attr('font-weight', 'normal')
-                  //.attr('x', -6) // Lables at the end & inside the bar
-                  .attr("x", 2)  // Lables at the end & outside the bar
-                  .attr('dy', '1.15em')
-              ),
-          (update: any) => update,
-          (exit: any) =>
-            exit
-              .transition(transition)
-              .remove()
-              .attr(
-                'transform',
-                (d: any) =>
-                  `translate(${x((next.get(d) || d).value)},${y(
-                    (next.get(d) || d).rank
-                  )})`
-              )
-              .call((g: any) =>
-                g
-                  .select('tspan')
-                  .tween('text', (d: any) =>
-                    textTween(d.value, (next.get(d) || d).value)
-                  )
-              )
-        )
-        .call((bar: any) =>
-          bar
-            .transition(transition)
-            .attr('transform', (d: any) => `translate(${x(d.value)},${y(d.rank)})`)
-            .call((g: any) =>
-              g
-                .select('tspan')
-                .tween('text', (d: any) =>
-                  textTween((prev.get(d) || d).value, d.value)
-                )
-            )
-        ));
-    }
-
-    function axis(svg: any) {
-      const g = svg.append('g').attr('transform', `translate(0,${margin.top})`);
-
-      const axis = d3
-        .axisTop(x)
-        .ticks(width / 160)
-        .tickSizeOuter(0)
-        .tickSizeInner(-barSize * (n + y.padding()));
-
-      return (_: any, transition: any) => {
-        g.transition(transition).call(axis);
-        g.select('.tick:first-of-type text').remove();
-        g.selectAll('.tick:not(:first-of-type) line').attr('stroke', 'none');
-        g.select('.domain').remove();
-      };
-    }
-
-    function ticker(svg: any) {
-      const now = svg
-        .append('text')
-        .style('font', `bold ${barSize}px var(--bs-font-sans-serif)`)
-        .style('font-variant-numeric', 'tabular-nums')
-        .attr('text-anchor', 'end')
-        .attr('x', width - 6)
-        .attr('y', margin.top + barSize * (n - 0.45))
-        .attr('dy', '0.32em')
-        .text(formatDate(keyframes[0][0]));
-
-      return ([date]: any, transition: any) => {
-        transition.end().then(() => now.text(formatDate(date)));
-      };
-    }
-
-    function textTween(a: any, b: any) {
-      const i = d3.interpolateNumber(a, b);
-      return function (this: SVGTextElement, t: any) {
-        d3.select(this).text(formatNumber(i(t)));
-      };
-    }
-
-    function color(d: any) {
-      const generateUniqueColor = () => {
-        let color = '';
-        do {
-          color = d3.interpolateRainbow(Math.random());
-        } while (usedColors.has(color));
-        usedColors.add(color);
-        return color;
-      };
-      var color = d3.schemePaired.slice(0, 12)[d.rank];
-      // var color = d3.interpolateRainbow(d.rank / (n - 1));
-      if (usedColors.has(color)) {
-        return generateUniqueColor();
-      } else {
-        usedColors.add(color);
-        return color;
+  private async importFile(file: File, json = false): Promise<void> {
+    const request = this.beginImport();
+    try {
+      if (!file.name.toLowerCase().endsWith(json ? '.json' : '.csv')) {
+        throw new Error(json ? 'Choose a .json file.' : 'Choose a .csv file.');
       }
+      const text = await file.text();
+      if (request !== this.request) return;
+      this.setDraft(json ? readLegacyJson(text, file.name) : readDelimited(text, file.name));
+    } catch (error) {
+      if (request === this.request) {
+        this.dataMessage = error instanceof SyntaxError ? 'This file contains invalid JSON.'
+          : error instanceof Error ? error.message : 'The file could not be read.';
+      }
+    } finally {
+      this.finishImport(request);
+    }
+  }
+
+  protected pasteData(textarea: HTMLTextAreaElement): void {
+    const request = this.beginImport();
+    try {
+      this.setDraft(readDelimited(textarea.value, 'Pasted data', true));
+      textarea.value = '';
+      this.showPaste = false;
+    } catch (error) {
+      this.dataMessage = error instanceof Error ? error.message : 'The pasted data could not be read.';
+    } finally {
+      this.finishImport(request);
+    }
+  }
+
+  protected newData(): void {
+    const request = this.beginImport();
+    this.setDraft(blankDraft());
+    this.finishImport(request);
+  }
+
+  protected mapColumn(key: Field, column: string): void {
+    this.draft.mapping[key] = Number(column);
+    this.revalidate();
+  }
+
+  protected editCell(row: number, column: number, value: string): void {
+    this.draft.rows[row][column] = value;
+    this.revalidate();
+  }
+
+  protected addRow(): void {
+    this.draft.rows.push(this.draft.columns.map(() => ''));
+    this.showRow(this.draft.rows.length - 1);
+    this.revalidate();
+  }
+
+  protected removeRow(row: number): void {
+    this.draft.rows.splice(row, 1);
+    this.page = Math.min(this.page, this.pageCount - 1);
+    this.revalidate();
+  }
+
+  protected get pageCount(): number {
+    return Math.max(1, Math.ceil(this.draft.rows.length / pageSize));
+  }
+
+  protected get firstRow(): number {
+    return this.page * pageSize;
+  }
+
+  protected get visibleRows(): string[][] {
+    return this.draft.rows.slice(this.firstRow, this.firstRow + pageSize);
+  }
+
+  protected get firstIssues(): [number, string][] {
+    const issues = [];
+    for (const issue of this.validation.rowIssues) {
+      issues.push(issue);
+      if (issues.length === 3) break;
+    }
+    return issues;
+  }
+
+  protected showRow(row: number): void {
+    this.showTable = true;
+    this.page = Math.floor(row / pageSize);
+  }
+
+  protected applyData(sample = false): void {
+    this.revalidate();
+    const { points, mappingIssues, rowIssues } = this.validation;
+    if (mappingIssues.length || rowIssues.size) return;
+    if (!points.length) {
+      this.dataMessage = 'Add at least one complete row to preview a chart.';
+      return;
+    }
+
+    this.pause();
+    const wasSample = this.activeSource === 'Currency sample';
+    this.chartData = new RaceData(points);
+    this.activeSource = this.draft.label;
+    const names = new Set(this.chartData.categories.map(({ name }) => name));
+    for (const [name, style] of this.styles) {
+      if (names.has(name)) continue;
+      this.releaseImages(style);
+      this.styles.delete(name);
+    }
+    if (sample || (wasSample && this.title === sampleTitle)) {
+      this.title = sample ? sampleTitle : 'Bar chart race';
+    }
+    if (!names.has(this.category)) this.category = this.chartData.categories[0].name;
+    this.imageMessage = '';
+    this.start = this.position = 0;
+    this.end = this.chartData.dates.length - 1;
+    this.dataMessage = '';
+    this.draw();
+  }
+
+  protected setOption<K extends keyof ChartOptions>(key: K, value: ChartOptions[K]): void {
+    this.options[key] = value;
+    this.draw();
+  }
+
+  protected setCount(value: string): void {
+    const count = Number(value);
+    if (Number.isInteger(count) && count >= 1 && count <= 30) this.setOption('count', count);
+  }
+
+  protected setCategoryColor(value?: string): void {
+    this.styles.set(this.category, { ...this.styles.get(this.category), color: value });
+    this.draw();
+  }
+
+  protected get categoryColor(): string {
+    const index = this.chartData?.categories.findIndex(({ name }) => name === this.category) ?? 0;
+    return this.styles.get(this.category)?.color || paletteColor(this.options.palette, Math.max(0, index));
+  }
+
+  protected get selectedCategory() {
+    return this.chartData?.categories.find(({ name }) => name === this.category);
+  }
+
+  protected imageFor(slot: ImageSlot): string {
+    const selected = this.selectedCategory;
+    return selected ? categoryImage(selected, this.styles.get(this.category), slot) : '';
+  }
+
+  protected chooseCategoryImage(slot: ImageSlot, input: HTMLInputElement): void {
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    if (!/^image\/(?:png|jpeg|webp|gif|avif)$/.test(file.type)) {
+      this.imageMessage = 'Choose a PNG, JPEG, WebP, GIF, or AVIF image.';
+      return;
+    }
+    this.setCategoryImage(slot, URL.createObjectURL(file));
+  }
+
+  protected setCategoryImage(slot: ImageSlot, image: string | null | undefined): void {
+    const style = this.styles.get(this.category);
+    const previous = style?.[slot];
+    if (previous) URL.revokeObjectURL(previous);
+    this.styles.set(this.category, { ...style, [slot]: image });
+    this.imageMessage = '';
+    this.draw();
+  }
+
+  protected setRange(edge: 'start' | 'end', value: number): void {
+    this.pause();
+    if (edge === 'start') {
+      this.start = value;
+      this.end = Math.max(value, this.end);
+    } else {
+      this.end = value;
+      this.start = Math.min(value, this.start);
+    }
+    this.position = Math.min(this.end, Math.max(this.start, this.position));
+    this.draw();
+  }
+
+  protected seek(value: number): void {
+    this.pause();
+    this.position = value;
+    this.draw();
+  }
+
+  protected togglePlayback(): void {
+    if (this.playing) {
+      this.pause();
+      return;
+    }
+    if (this.start === this.end) return;
+    if (this.position >= this.end) this.seek(this.start);
+    this.playing = true;
+    this.animation = requestAnimationFrame(this.tick);
+  }
+
+  protected get currentDate(): string {
+    const dates = this.chartData?.dates;
+    if (!dates) return '';
+    const date = dates[Math.round(this.position)];
+    if (this.dateFormat === 'Year') return new Date(date).toISOString().slice(0, 4);
+    if (this.dateFormat === 'Full date') return new Date(date).toISOString().slice(0, 10);
+    return dateLabel(date);
+  }
+
+  protected get progress(): number {
+    return this.end > this.start ? (this.position - this.start) * 100 / (this.end - this.start) : 0;
+  }
+
+  protected dateLabel(date: number): string {
+    return dateLabel(date);
+  }
+
+  private readonly tick = (time: number): void => {
+    if (this.previousTime !== undefined) {
+      const elapsed = Math.min(time - this.previousTime, 100);
+      this.position = Math.min(this.end, this.position + elapsed * this.speed / 2500);
+      this.draw();
+      this.changeDetector.markForCheck();
+    }
+    this.previousTime = time;
+    if (this.position >= this.end) this.pause();
+    else this.animation = requestAnimationFrame(this.tick);
+  };
+
+  private pause(): void {
+    if (this.animation !== undefined) cancelAnimationFrame(this.animation);
+    this.animation = this.previousTime = undefined;
+    this.playing = false;
+  }
+
+  private draw(): void {
+    if (this.chartData) this.chart.render(this.chartData, this.position, this.options, this.styles);
+  }
+
+  private beginImport(): number {
+    this.loading = true;
+    this.dataMessage = '';
+    return ++this.request;
+  }
+
+  private finishImport(request: number): void {
+    if (request !== this.request) return;
+    this.loading = false;
+    this.changeDetector.markForCheck();
+  }
+
+  private setDraft(draft: DataDraft, showTable = true): void {
+    this.draft = draft;
+    this.page = 0;
+    this.showTable = showTable;
+    this.revalidate();
+  }
+
+  private revalidate(): void {
+    this.validation = validateDraft(this.draft);
+  }
+
+  private releaseImages(style: CategoryStyle): void {
+    for (const { key } of this.imageSlots) {
+      const image = style[key];
+      if (image) URL.revokeObjectURL(image);
     }
   }
 }
