@@ -80,17 +80,10 @@ button:disabled, select:disabled, input:disabled { cursor: default; opacity: .48
   box-shadow: 0 4px 14px #192a4d07;
 }
 
-.preview-header {
-  min-height: 112px;
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  padding: clamp(15px, 2.3vw, 29px);
-}
-.kicker { margin: 0 0 5px; font-size: .75rem; font-weight: 700; color: var(--muted); }
 .preview h2 {
   margin: 0;
+  padding: clamp(15px, 2.3vw, 29px);
+  text-align: center;
   font-size: clamp(1.3rem, 2.8vw, 2.2rem);
   letter-spacing: -.045em;
   line-height: 1.13;
@@ -98,7 +91,8 @@ button:disabled, select:disabled, input:disabled { cursor: default; opacity: .48
   overflow-wrap: anywhere;
 }
 .date-display {
-  flex-shrink: 0;
+  width: fit-content;
+  margin: 0 clamp(15px, 2.3vw, 29px) 12px auto;
   padding: 6px 10px;
   border-radius: 8px;
   background: var(--accent-soft);
@@ -116,6 +110,7 @@ button:disabled, select:disabled, input:disabled { cursor: default; opacity: .48
 .bar-name { fill: var(--ink); font-weight: 640; }
 .bar-value, .bar-name { font-size: 12px; }
 .bar-value { font-weight: 650; font-variant-numeric: tabular-nums; }
+.bar-image { overflow: hidden; }
 .empty-chart { display: grid; min-height: 280px; padding: 24px; place-items: center; text-align: center; color: var(--muted); }
 
 .playback {
@@ -224,6 +219,10 @@ button:disabled, select:disabled, input:disabled { cursor: default; opacity: .48
   font-weight: 700;
 }
 .data-actions, .category-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 12px; margin-top: 12px; }
+.category-image { margin: 12px 0 0; }
+.category-image legend { float: none; width: auto; margin: 0 0 4px; font-size: .8rem; font-weight: 650; }
+.category-image-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 9px; }
+.category-image-controls img { object-fit: cover; border-radius: 4px; }
 .text-button, .sample-link {
   padding: 2px 0;
   border: 0;
@@ -297,7 +296,6 @@ button:disabled, select:disabled, input:disabled { cursor: default; opacity: .48
 
 @media (max-width: 850px) {
   .studio-layout { grid-template-columns: minmax(0, 1fr); max-width: 730px; }
-  .preview-header { min-height: 86px; }
 }
 
 @media (max-width: 380px) {

@@ -8,15 +8,7 @@
 
 <main class="studio-layout">
   <section class="panel preview" aria-labelledby="preview-title">
-    <div class="preview-header">
-      <div class="preview-heading">
-        <p class="kicker">Chart preview</p>
-        <h2 id="preview-title">{{ title || 'Untitled race' }}</h2>
-      </div>
-      @if (chartData) {
-        <span class="date-display">{{ currentDate }}</span>
-      }
-    </div>
+    <h2 id="preview-title">{{ title || 'Untitled race' }}</h2>
 
     @if (!chartData) {
       <div class="empty-chart">{{ loading ? 'Loading chart…' : 'Load the sample or add data to preview a chart.' }}</div>
@@ -24,6 +16,9 @@
     <div class="plot" [hidden]="!chartData">
       <svg #chart class="race-svg" role="img" [attr.aria-label]="(title || 'Bar chart race') + ' · ' + currentDate"></svg>
     </div>
+    @if (chartData) {
+      <div class="date-display">{{ currentDate }}</div>
+    }
 
     <div class="playback">
       <div class="playback-controls">
@@ -270,14 +265,27 @@
                 <button type="button" class="text-button" (click)="setCategoryColor()">Use palette</button>
               }
             </div>
-            <div class="category-actions">
-              <input #imageFile type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" hidden
-                (change)="setCategoryImage(imageFile)">
-              <button type="button" class="button" (click)="imageFile.click()">Choose image</button>
-              @if (styles.get(category)?.image) {
-                <button type="button" class="text-button" (click)="setCategoryImage()">Remove custom image</button>
-              }
-            </div>
+            @for (slot of imageSlots; track slot.key) {
+              <fieldset class="category-image">
+                <legend>{{ slot.label }}</legend>
+                @let image = imageFor(slot.key);
+                <div class="category-image-controls">
+                  @if (image) { <img [src]="image" alt="" width="36" height="36" (error)="$any($event.target).hidden = true" (load)="$any($event.target).hidden = false"> }
+                  <input #imageFile type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" hidden
+                    (change)="chooseCategoryImage(slot.key, imageFile)">
+                  <button type="button" class="button" [attr.aria-label]="'Choose ' + slot.label.toLowerCase()"
+                    (click)="imageFile.click()">{{ image ? 'Replace image' : 'Choose image' }}</button>
+                  @if (image) {
+                    <button type="button" class="text-button" [attr.aria-label]="'Remove ' + slot.label.toLowerCase()"
+                      (click)="setCategoryImage(slot.key, null)">Remove</button>
+                  }
+                  @if (selectedCategory?.[slot.key] && styles.get(category)?.[slot.key] !== undefined) {
+                    <button type="button" class="text-button" [attr.aria-label]="'Restore ' + slot.label.toLowerCase() + ' from data'"
+                      (click)="setCategoryImage(slot.key, undefined)">Use data image</button>
+                  }
+                </div>
+              </fieldset>
+            }
             @if (imageMessage) { <p class="error" role="alert">{{ imageMessage }}</p> }
           </details>
         }

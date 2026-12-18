@@ -5,10 +5,12 @@ export const fields = [
   { key: 'name', label: 'Name', required: true, aliases: ['name', 'category', 'label', 'item'] },
   { key: 'value', label: 'Value', required: true, aliases: ['value', 'amount', 'count', 'total'] },
   { key: 'code', label: 'Short label', required: false, aliases: ['code', 'shortlabel', 'abbr'] },
-  { key: 'image', label: 'Image', required: false, aliases: ['image', 'icon', 'flag', 'imageurl'] },
+  { key: 'startImage', label: 'Start image', required: false, aliases: ['startimage', 'startimageurl', 'image', 'icon', 'flag', 'imageurl'] },
+  { key: 'endImage', label: 'End image', required: false, aliases: ['endimage', 'endimageurl'] },
 ] as const;
 
 export type Field = typeof fields[number]['key'];
+export type ImageSlot = 'startImage' | 'endImage';
 export type ColumnMapping = Record<Field, number>;
 
 export interface DataDraft {
@@ -23,12 +25,13 @@ export interface DataPoint {
   name: string;
   value: number;
   code: string;
-  image: string;
+  startImage: string;
+  endImage: string;
 }
 
 export function blankDraft(): DataDraft {
-  return createDraft('New dataset', ['date', 'name', 'value', 'code', 'image'], [
-    ['', '', '', '', ''],
+  return createDraft('New dataset', ['date', 'name', 'value', 'code', 'start_image', 'end_image'], [
+    ['', '', '', '', '', ''],
   ]);
 }
 
@@ -60,11 +63,10 @@ function createDraft(label: string, headers: string[], rows: string[][]): DataDr
   const width = rows.reduce((max, row) => Math.max(max, row.length), headers.length);
   const columns = Array.from({ length: width }, (_, index) =>
     headers[index]?.trim() || `Column ${index + 1}`);
+  const normalized = columns.map((column) => column.toLowerCase().replace(/[^a-z0-9]/g, ''));
   const mapping = Object.fromEntries(fields.map(({ key, aliases }) => [
     key,
-    columns.findIndex((column) => aliases.some(
-      (alias) => alias === column.toLowerCase().replace(/[^a-z0-9]/g, ''),
-    )),
+    aliases.map((alias) => normalized.indexOf(alias)).find((index) => index >= 0) ?? -1,
   ])) as ColumnMapping;
 
   return { label, columns, rows, mapping };
@@ -97,12 +99,16 @@ export function validateDraft(draft: DataDraft) {
     const name = read('name');
     const rawValue = read('value');
     const value = Number(rawValue);
-    const image = read('image');
+    const rawStartImage = read('startImage');
+    const rawEndImage = read('endImage');
+    const startImage = imageSource(rawStartImage);
+    const endImage = imageSource(rawEndImage);
     const issues: string[] = [];
     if (date === undefined) issues.push('Use YYYY, YYYY-MM, or YYYY-MM-DD for the date.');
     if (!name) issues.push('Enter a name.');
     if (!rawValue || !Number.isFinite(value)) issues.push('Enter a valid number.');
-    if (image && !imageSource(image)) issues.push('Use an HTTPS image URL or a bundled image filename.');
+    if (rawStartImage && !startImage) issues.push('Use an HTTPS URL or a bundled filename for the start image.');
+    if (rawEndImage && !endImage) issues.push('Use an HTTPS URL or a bundled filename for the end image.');
     if (date !== undefined && name) {
       const dates = datesByName.get(name) ?? new Set<number>();
       if (dates.has(date)) issues.push('This name already appears on this date.');
@@ -112,7 +118,7 @@ export function validateDraft(draft: DataDraft) {
     if (issues.length) {
       rowIssues.set(index, issues.join(' '));
     } else if (date !== undefined) {
-      points.push({ date, name, value, code: read('code'), image: imageSource(image) });
+      points.push({ date, name, value, code: read('code'), startImage, endImage });
     }
   });
   return { mappingIssues, rowIssues, points };

@@ -1,6 +1,6 @@
 import { AfterViewInit, ChangeDetectorRef, Component, ElementRef, OnDestroy, ViewChild, ViewEncapsulation } from '@angular/core';
-import { CategoryStyle, ChartOptions, paletteColor, palettes, RaceChart, RaceData } from './race-chart';
-import { blankDraft, DataDraft, dateLabel, Field, fields, readDelimited, readLegacyJson, validateDraft } from './race-data';
+import { categoryImage, CategoryStyle, ChartOptions, paletteColor, palettes, RaceChart, RaceData } from './race-chart';
+import { blankDraft, DataDraft, dateLabel, Field, fields, ImageSlot, readDelimited, readLegacyJson, validateDraft } from './race-data';
 
 const sampleTitle = '1 USD vs. Weakest Currency';
 const sampleUrl = 'assets/data/data.csv';
@@ -27,6 +27,10 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   protected readonly sampleUrl = sampleUrl;
   protected readonly fields = fields;
   protected readonly paletteNames = Object.keys(palettes) as ChartOptions['palette'][];
+  protected readonly imageSlots = [
+    { key: 'startImage', label: 'Start image' },
+    { key: 'endImage', label: 'End image' },
+  ] as const;
   protected readonly speeds = [
     { label: 'Slower', value: 0.5 },
     { label: 'Normal', value: 1 },
@@ -74,9 +78,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     this.request++;
     this.pause();
     this.observer?.disconnect();
-    for (const style of this.styles.values()) {
-      if (style.image) URL.revokeObjectURL(style.image);
-    }
+    for (const style of this.styles.values()) this.releaseImages(style);
   }
 
   protected async loadSample(): Promise<void> {
@@ -212,7 +214,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     const names = new Set(this.chartData.categories.map(({ name }) => name));
     for (const [name, style] of this.styles) {
       if (names.has(name)) continue;
-      if (style.image) URL.revokeObjectURL(style.image);
+      this.releaseImages(style);
       this.styles.delete(name);
     }
     if (sample || (wasSample && this.title === sampleTitle)) {
@@ -246,17 +248,31 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     return this.styles.get(this.category)?.color || paletteColor(this.options.palette, Math.max(0, index));
   }
 
-  protected setCategoryImage(input?: HTMLInputElement): void {
-    const file = input?.files?.[0];
-    if (input) input.value = '';
-    if (input && !file) return;
-    if (file && !/^image\/(?:png|jpeg|webp|gif|avif)$/.test(file.type)) {
+  protected get selectedCategory() {
+    return this.chartData?.categories.find(({ name }) => name === this.category);
+  }
+
+  protected imageFor(slot: ImageSlot): string {
+    const selected = this.selectedCategory;
+    return selected ? categoryImage(selected, this.styles.get(this.category), slot) : '';
+  }
+
+  protected chooseCategoryImage(slot: ImageSlot, input: HTMLInputElement): void {
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    if (!/^image\/(?:png|jpeg|webp|gif|avif)$/.test(file.type)) {
       this.imageMessage = 'Choose a PNG, JPEG, WebP, GIF, or AVIF image.';
       return;
     }
+    this.setCategoryImage(slot, URL.createObjectURL(file));
+  }
+
+  protected setCategoryImage(slot: ImageSlot, image: string | null | undefined): void {
     const style = this.styles.get(this.category);
-    if (style?.image) URL.revokeObjectURL(style.image);
-    this.styles.set(this.category, { ...style, image: file ? URL.createObjectURL(file) : undefined });
+    const previous = style?.[slot];
+    if (previous) URL.revokeObjectURL(previous);
+    this.styles.set(this.category, { ...style, [slot]: image });
     this.imageMessage = '';
     this.draw();
   }
@@ -351,5 +367,12 @@ export class AppComponent implements AfterViewInit, OnDestroy {
 
   private revalidate(): void {
     this.validation = validateDraft(this.draft);
+  }
+
+  private releaseImages(style: CategoryStyle): void {
+    for (const { key } of this.imageSlots) {
+      const image = style[key];
+      if (image) URL.revokeObjectURL(image);
+    }
   }
 }

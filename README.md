@@ -7,7 +7,7 @@ Angular application that implements a bar chart race using the D3.js library. Th
 
 The currency sample opens automatically. Select **Upload CSV** to use your own file, or paste spreadsheet cells or enter rows in the data table. Match your columns, review the rows, and select **Apply data**. File contents are read in the browser. The data controls also accept legacy JSON arrays.
 
-Use a header row with `date`, `name`, and `value`. You can also add `code` for short labels and `image` for HTTPS image URLs or bundled image filenames. Dates can be written as a four-digit year, `YYYY-MM`, or `YYYY-MM-DD`. Use one row per category and date. A missing category value on a date is treated as zero during animation.
+Use a header row with `date`, `name`, and `value`. You can also add `code` for short labels and `start_image` and `end_image` for optional HTTPS image URLs or bundled image filenames. The original `image` column also works for start images. Dates can be written as a four-digit year, `YYYY-MM`, or `YYYY-MM-DD`. Use one row per category and date. A missing category value on a date is treated as zero during animation.
 
 ```csv
 date,name,value
@@ -17,7 +17,7 @@ date,name,value
 2023,South,61
 ```
 
-Use **Chart settings** to change the title, date range, bar count, and appearance. The preview has play, pause, restart, speed, and timeline controls.
+Use **Chart settings** to change the title, date range, bar count, and appearance. Under **Category colors and images**, you can choose or remove either image for a category. Chart images are cropped to squares that match the bar height. The preview has play, pause, restart, speed, and timeline controls.
 
 ## How to run on local machine
 

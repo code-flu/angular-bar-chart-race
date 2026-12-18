@@ -1,5 +1,5 @@
 import { axisTop, color, format, interpolateNumber, scaleLinear, select } from 'd3';
-import { DataPoint } from './race-data';
+import { DataPoint, ImageSlot } from './race-data';
 
 export const palettes = {
   'Bright': ['#274bc4', '#0d766e', '#8149a8', '#bc5033', '#9a660b', '#a43f75'],
@@ -18,15 +18,15 @@ export interface ChartOptions {
   shortLabels: boolean;
 }
 
-export interface Category {
-  name: string;
-  code: string;
-  image: string;
+type Category = Pick<DataPoint, 'name' | 'code' | ImageSlot>;
+
+export interface CategoryStyle extends Partial<Record<ImageSlot, string | null>> {
+  color?: string;
 }
 
-export interface CategoryStyle {
-  color?: string;
-  image?: string;
+export function categoryImage(category: Category, style: CategoryStyle | undefined, slot: ImageSlot): string {
+  const custom = style?.[slot];
+  return custom === undefined ? category[slot] : custom ?? '';
 }
 
 interface Bar extends Category {
@@ -53,20 +53,27 @@ export function paletteColor(name: ChartOptions['palette'], index: number): stri
 export class RaceData {
   readonly dates: number[];
   readonly categories: Category[];
+  readonly hasNegativeValues: boolean;
   private readonly values = new Map<number, Map<string, number>>();
   private readonly frames = new Map<number, RankedBar[]>();
 
   constructor(points: DataPoint[]) {
     const categories = new Map<string, Category>();
-    for (const { date, name, value, code, image } of points) {
+    for (const { date, name, value, code, startImage, endImage } of points) {
       const values = this.values.get(date) ?? new Map<string, number>();
       values.set(name, value);
       this.values.set(date, values);
       const previous = categories.get(name);
-      categories.set(name, { name, code: code || previous?.code || '', image: image || previous?.image || '' });
+      categories.set(name, {
+        name,
+        code: code || previous?.code || '',
+        startImage: startImage || previous?.startImage || '',
+        endImage: endImage || previous?.endImage || '',
+      });
     }
     this.dates = [...this.values.keys()].sort((a, b) => a - b);
     this.categories = [...categories.values()].sort((a, b) => a.name.localeCompare(b.name));
+    this.hasNegativeValues = points.some(({ value }) => value < 0);
   }
 
   barsAt(position: number, count: number): Bar[] {
@@ -127,20 +134,33 @@ export class RaceChart {
   render(data: RaceData, position: number, options: ChartOptions, styles: Map<string, CategoryStyle>): void {
     const count = Math.min(options.count, data.categories.length);
     const bars = data.barsAt(position, count);
-    const width = Math.max(280, Math.floor(this.element.getBoundingClientRect().width));
+    const width = Math.max(320, Math.floor(this.element.getBoundingClientRect().width));
     const rowHeight = { Compact: 24, Comfortable: 33, Roomy: 42 }[options.spacing];
+    const barHeight = rowHeight - 5;
+    const barY = 2;
+    const imageGap = 3;
+    const imageSpace = barHeight + imageGap;
     const top = 28;
     const height = top + rowHeight * count + 3;
-    const nameWidth = Math.min(165, Math.round(width * 0.35));
-    const valueWidth = Math.min(108, Math.round(width * 0.22));
-    const hasImages = options.showImages && data.categories.some((category) =>
-      styles.get(category.name)?.image || category.image);
-    const nameEnd = hasImages ? nameWidth - 28 : nameWidth - 9;
+    const signed = data.hasNegativeValues;
+    const nameWidth = Math.min(165, Math.round(width * (signed ? 0.27 : 0.33)));
+    const nameEnd = nameWidth - 9;
+    const hasImage = (slot: ImageSlot) => options.showImages && data.categories.some(
+      (category) => categoryImage(category, styles.get(category.name), slot),
+    );
+    const startSpace = hasImage('startImage') ? imageSpace : 0;
+    const endSpace = hasImage('endImage') ? imageSpace : 0;
+    const leftImageSpace = Math.max(startSpace, signed ? endSpace : 0);
+    const rightImageSpace = Math.max(endSpace, signed ? startSpace : 0);
+    const valueWidth = Math.min(108, Math.round(width * 0.2),
+      Math.floor((width - nameWidth - leftImageSpace - rightImageSpace - 80) / (signed ? 2 : 1)));
+    const leftGutter = nameWidth + Math.max(startSpace, signed ? endSpace + valueWidth : 0);
+    const rightGutter = Math.max(endSpace + valueWidth, signed ? startSpace : 0);
     const low = Math.min(0, ...bars.map((bar) => bar.value));
     const high = Math.max(0, ...bars.map((bar) => bar.value));
     const scaleLimit = Number.isFinite(high - low) ? 1 : Math.max(-low, high);
     const x = scaleLinear([low / scaleLimit, high / scaleLimit || (low === 0 ? 1 : 0)],
-      [nameWidth + (low < 0 ? valueWidth : 0), width - valueWidth]);
+      [leftGutter, width - rightGutter]);
     const xValue = (value: number) => x(value / scaleLimit);
     const ticks = x.ticks(width < 500 ? 3 : 5);
     const numberFormatter = options.numberFormat === 'Whole' ? format(',d')
@@ -170,7 +190,8 @@ export class RaceChart {
 
     rows.each(function (bar) {
       const row = select(this);
-      const fill = styles.get(bar.name)?.color || paletteColor(options.palette, bar.index);
+      const style = styles.get(bar.name);
+      const fill = style?.color || paletteColor(options.palette, bar.index);
       const value = numberFormatter(bar.value);
       const valueLabel = options.units ? `${value} ${options.units}` : value;
       const shownValue = ellipsis(valueLabel, Math.max(5, Math.floor((valueWidth - 10) / 6.5)));
@@ -180,22 +201,34 @@ export class RaceChart {
       const barWidth = Math.abs(end - origin);
       const inside = options.valuePlacement === 'Inside' && barWidth >= shownValue.length * 7 + 10;
       const pointsRight = bar.value >= 0;
-      const image = hasImages && (styles.get(bar.name)?.image || bar.image);
+      const startImage = options.showImages ? categoryImage(bar, style, 'startImage') : '';
+      const endImage = options.showImages ? categoryImage(bar, style, 'endImage') : '';
+      const direction = pointsRight ? 1 : -1;
+      const valueOffset = inside ? -6 : 6 + (endImage ? imageSpace : 0);
+      const images = [
+        { slot: 'start', source: startImage, x: origin + (pointsRight ? -imageSpace : imageGap) },
+        { slot: 'end', source: endImage, x: end + (pointsRight ? imageGap : -imageSpace) },
+      ].filter(({ source }) => source);
       const rgb = color(fill)?.rgb();
       const darkFill = rgb && 0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b < 145;
 
-      row.select('rect').attr('x', Math.min(origin, end)).attr('y', 2)
-        .attr('width', barWidth).attr('height', rowHeight - 5).attr('fill', fill);
+      row.select('rect').attr('x', Math.min(origin, end)).attr('y', barY)
+        .attr('width', barWidth).attr('height', barHeight).attr('fill', fill);
       row.select('.bar-name').attr('x', nameEnd).attr('y', rowHeight / 2)
         .text(ellipsis(name, Math.max(5, Math.floor(nameEnd / 6.5))));
-      row.select('.bar-value').attr('x', end + (pointsRight !== inside ? 6 : -6))
+      row.select('.bar-value').attr('x', end + direction * valueOffset)
         .attr('y', rowHeight / 2).attr('text-anchor', pointsRight !== inside ? 'start' : 'end')
         .attr('fill', inside && darkFill ? 'white' : '#19243c').text(shownValue);
       row.select('title').text(`${bar.name}: ${valueLabel}`);
-      row.selectAll<SVGImageElement, string>('image').data(image ? [image] : [], (source) => source)
-        .join((enter) => enter.append('image').attr('href', (source) => source)
+      row.selectAll<SVGImageElement, typeof images[number]>('image')
+        .data(images, ({ slot, source }) => `${slot}:${source}`)
+        .join((enter) => enter.append('image')
+          .attr('class', 'bar-image')
+          .attr('data-slot', ({ slot }) => slot)
+          .attr('href', ({ source }) => source)
+          .attr('preserveAspectRatio', 'xMidYMid slice')
           .on('error', function () { this.style.visibility = 'hidden'; }),
-        ).attr('x', nameWidth - 23).attr('y', rowHeight / 2 - 9).attr('width', 18).attr('height', 18);
+        ).attr('x', ({ x }) => x).attr('y', barY).attr('width', barHeight).attr('height', barHeight);
     });
   }
 }
