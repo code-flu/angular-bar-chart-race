@@ -12,10 +12,13 @@ Angular application that implements a bar chart race using the D3.js library. Th
 - Responsive design to adapt to different screen sizes.
 
 ## How to run on local machine
+
+Use Node.js 22.x (22.22.3 or later), 24.x (24.15.0 or later), or 26.x.
+
 1. Clone the repository: `git clone https://github.com/code-flu/angular-bar-chart-race.git`
 2. Navigate to the project directory: `cd angular-bar-chart-race`
-3. Install project dependencies : `npm install`
-4. Start the server: `ng serve`
+3. Install project dependencies with `npm ci`.
+4. Run `npm start` and open [http://localhost:4200](http://localhost:4200).
 
 > [LIVE DEMO](https://stackblitz.com/edit/angular-bar-chart-race?file=src%2Fmain.ts)
 

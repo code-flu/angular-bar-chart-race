@@ -1,6 +1,14 @@
 import { Component, ElementRef, OnInit, ViewChild } from '@angular/core';
 import * as d3 from 'd3';
 
+interface CurrencyRate {
+  date: string;
+  name: string;
+  code: string;
+  value: number;
+  image: string;
+}
+
 @Component({
   selector: 'app-root',
   template: `
@@ -30,7 +38,9 @@ export class AppComponent implements OnInit {
     const height: number = margin.top + barSize * n + margin.bottom;
 
     // load json and init data
-    d3.json('assets/data/data.json').then((data: any) => {
+    d3.json<CurrencyRate[]>('assets/data/data.json').then((data) => {
+      if (!data) return;
+
       this.draw(
         data,
         chartElement,
@@ -46,7 +56,7 @@ export class AppComponent implements OnInit {
   }
 
   async draw(
-    data: any,
+    data: CurrencyRate[],
     chartElement: HTMLElement,
     width: number,
     height: number,
@@ -65,20 +75,20 @@ export class AppComponent implements OnInit {
       .domain(d3.range(n + 1) as any)
       .rangeRound([margin.top, margin.top + barSize * (n + 1 + 0.1)])
       .padding(0.1);
-    const names = new Set(data.map((d: any) => d.name));
+    const names = new Set(data.map((d) => d.name));
     const datevalues = Array.from(
       d3.rollup(
         data,
-        ([d]: any) => +d.value,
-        (d: any) => d.date,
+        ([d]) => +d.value,
+        (d) => d.date,
         (d) => d.name
       )
     )
       .map(([date, data]: any) => [new Date(date), data])
       .sort(([a]: any, [b]: any) => d3.ascending(a, b));
 
-    const images = new Map(data.map((d: any) => [d.name, `assets/images/${d.image}`]));
-    const codes = new Map(data.map((d: any) => [d.name, d.code]));
+    const images = new Map(data.map((d) => [d.name, `assets/images/${d.image}`]));
+    const codes = new Map(data.map((d) => [d.name, d.code]));
     const usedColors = new Set<string>();
     const nameframes = d3.groups(
       keyframe().flatMap(([, data]: any) => data),
