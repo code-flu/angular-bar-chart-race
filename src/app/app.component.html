@@ -1,0 +1,287 @@
+<header class="studio-header">
+  <div class="studio-header-inner">
+    <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+    <h1>Bar Chart Race</h1>
+    <button type="button" class="header-button" (click)="loadSample()">Load sample</button>
+  </div>
+</header>
+
+<main class="studio-layout">
+  <section class="panel preview" aria-labelledby="preview-title">
+    <div class="preview-header">
+      <div class="preview-heading">
+        <p class="kicker">Chart preview</p>
+        <h2 id="preview-title">{{ title || 'Untitled race' }}</h2>
+      </div>
+      @if (chartData) {
+        <span class="date-display">{{ currentDate }}</span>
+      }
+    </div>
+
+    @if (!chartData) {
+      <div class="empty-chart">{{ loading ? 'Loading chart…' : 'Load the sample or add data to preview a chart.' }}</div>
+    }
+    <div class="plot" [hidden]="!chartData">
+      <svg #chart class="race-svg" role="img" [attr.aria-label]="(title || 'Bar chart race') + ' · ' + currentDate"></svg>
+    </div>
+
+    <div class="playback">
+      <div class="playback-controls">
+        <button type="button" class="button primary play-button" (click)="togglePlayback()" [disabled]="start === end">
+          <span aria-hidden="true">{{ playing ? 'Ⅱ' : '▶' }}</span> {{ playing ? 'Pause' : 'Play' }}
+        </button>
+        <button type="button" class="button" (click)="seek(start)" [disabled]="position === start">
+          <span aria-hidden="true">↺</span> Restart
+        </button>
+        <label class="speed-control">Speed
+          <select #pace [value]="speed" (change)="speed = +pace.value" [disabled]="start === end">
+            @for (setting of speeds; track setting.value) {
+              <option [value]="setting.value" [selected]="setting.value === speed">{{ setting.label }}</option>
+            }
+          </select>
+        </label>
+      </div>
+      <div class="timeline">
+        <input #timeline type="range" aria-label="Timeline" [attr.aria-valuetext]="currentDate"
+          [min]="start" [max]="end" step="any" [value]="position" [disabled]="start === end"
+          [style.--progress]="progress + '%'" (input)="seek(+timeline.value)">
+        @if (chartData; as data) {
+          <div class="timeline-labels" aria-hidden="true">
+            <span>{{ dateLabel(data.dates[start]) }}</span><span>{{ dateLabel(data.dates[end]) }}</span>
+          </div>
+        }
+      </div>
+    </div>
+  </section>
+
+  <aside class="panel sidebar" aria-label="Race settings">
+    <div class="settings-tabs" role="group" aria-label="Settings view">
+      <button type="button" [attr.aria-pressed]="tab === 'data'" (click)="tab = 'data'">Data</button>
+      <button type="button" [attr.aria-pressed]="tab === 'chart'" (click)="tab = 'chart'">Chart settings</button>
+    </div>
+
+    <div class="settings-content">
+      @if (tab === 'data') {
+        <h2>Chart data</h2>
+        <p class="muted">Use a CSV with a date, name, and value on each row.</p>
+        <input #csvFile type="file" accept=".csv,text/csv" hidden (change)="chooseFile(csvFile)">
+        <button type="button" class="upload-zone" [class.dragging]="dragging" (click)="csvFile.click()"
+          (dragover)="$event.preventDefault(); dragging = true" (dragleave)="dragging = false" (drop)="dropFile($event)">
+          <span class="upload-icon" aria-hidden="true">↑</span>
+          <strong>Upload CSV</strong>
+          <span>Choose a file or drop it here</span>
+        </button>
+
+        <div class="data-actions">
+          <button type="button" class="text-button" (click)="showPaste = !showPaste" [attr.aria-expanded]="showPaste">Paste data</button>
+          <button type="button" class="text-button" (click)="newData()">Enter manually</button>
+          <input #jsonFile type="file" accept=".json,application/json" hidden (change)="chooseFile(jsonFile, true)">
+          <button type="button" class="text-button" (click)="jsonFile.click()">Import JSON</button>
+        </div>
+
+        @if (showPaste) {
+          <div class="paste-box">
+            <label for="paste-data">Paste CSV or spreadsheet cells, including headers</label>
+            <textarea #paste id="paste-data" rows="4" placeholder="date,name,value"></textarea>
+            <button type="button" class="button" (click)="pasteData(paste)">Preview pasted data</button>
+          </div>
+        }
+        @if (dataMessage) { <p class="error" role="alert">{{ dataMessage }}</p> }
+        @if (loading) { <p class="muted" role="status">Reading data…</p> }
+
+        @if (activeSource) {
+          <div class="source-card">
+            <span class="source-icon" aria-hidden="true">▤</span>
+            <div>
+              <span class="source-label">Active dataset</span>
+              <strong>{{ activeSource }}</strong>
+              @if (chartData; as data) {
+                <span class="muted">{{ data.categories.length }} {{ data.categories.length === 1 ? 'category' : 'categories' }}
+                  · {{ data.dates.length }} {{ data.dates.length === 1 ? 'date' : 'dates' }}</span>
+              }
+            </div>
+          </div>
+        }
+
+        @if (showTable) {
+          <div class="draft-heading">
+            <h3>{{ draft.label }}</h3>
+            @if (draft.label === activeSource) {
+              <button type="button" class="text-button" (click)="showTable = false">Hide table</button>
+            }
+          </div>
+          <details class="mapping" [open]="validation.mappingIssues.length > 0">
+            <summary>Match columns</summary>
+            <div class="control-grid">
+              @for (field of fields; track field.key) {
+                <label class="field">{{ field.label }}{{ field.required ? ' *' : '' }}
+                  <select #column (change)="mapColumn(field.key, column.value)">
+                    <option value="-1" [selected]="draft.mapping[field.key] === -1">{{ field.required ? 'Choose a column' : 'Skip' }}</option>
+                    @for (header of draft.columns; track $index) {
+                      <option [value]="$index" [selected]="draft.mapping[field.key] === $index">{{ header }}</option>
+                    }
+                  </select>
+                </label>
+              }
+            </div>
+          </details>
+
+          @if (validation.mappingIssues.length || validation.rowIssues.size) {
+            <div class="validation" role="status">
+              @for (issue of validation.mappingIssues; track $index) { <p>{{ issue }}</p> }
+              @for (issue of firstIssues; track issue[0]) {
+                <p><button type="button" class="text-button" (click)="showRow(issue[0])">Row {{ issue[0] + 1 }}</button> · {{ issue[1] }}</p>
+              }
+              @if (validation.rowIssues.size > firstIssues.length) {
+                <p>{{ validation.rowIssues.size }} rows need attention.</p>
+              }
+            </div>
+          }
+
+          <div class="table-scroll" tabindex="0" aria-label="Editable data preview">
+            <table class="data-table">
+              <thead><tr>
+                <th scope="col">Row</th>
+                @for (header of draft.columns; track $index) { <th scope="col">{{ header }}</th> }
+                <th scope="col">Remove</th>
+              </tr></thead>
+              <tbody>
+                @for (row of visibleRows; track $index; let offset = $index) {
+                  @let rowIndex = firstRow + offset;
+                  @let issue = validation.rowIssues.get(rowIndex);
+                  <tr [class.invalid-row]="issue" [title]="issue || ''">
+                    <th scope="row">{{ rowIndex + 1 }}{{ issue ? ' !' : '' }}</th>
+                    @for (header of draft.columns; track $index; let columnIndex = $index) {
+                      <td><input #cell type="text" [value]="row[columnIndex] || ''"
+                        [attr.aria-label]="header + ', row ' + (rowIndex + 1)"
+                        (change)="editCell(rowIndex, columnIndex, cell.value)"></td>
+                    }
+                    <td><button type="button" class="text-button" [attr.aria-label]="'Remove row ' + (rowIndex + 1)"
+                      (click)="removeRow(rowIndex)">×</button></td>
+                  </tr>
+                  @if (issue) { <tr class="row-issue"><td [attr.colspan]="draft.columns.length + 2">{{ issue }}</td></tr> }
+                }
+              </tbody>
+            </table>
+          </div>
+          <div class="table-actions">
+            <button type="button" class="text-button" (click)="addRow()">Add row</button>
+            @if (pageCount > 1) {
+              <div class="pagination-controls">
+                <button type="button" class="button" aria-label="Previous page" [disabled]="page === 0" (click)="page = page - 1">‹</button>
+                <span>{{ page + 1 }} / {{ pageCount }}</span>
+                <button type="button" class="button" aria-label="Next page" [disabled]="page === pageCount - 1" (click)="page = page + 1">›</button>
+              </div>
+            }
+          </div>
+          <button type="button" class="button primary apply-button" (click)="applyData()" [disabled]="loading">Apply data</button>
+        } @else if (activeSource) {
+          <button type="button" class="button edit-button" (click)="showTable = true">Edit data table</button>
+        }
+        <a class="sample-link" [href]="sampleUrl" download="currency-sample.csv">Download sample CSV <span aria-hidden="true">↓</span></a>
+      } @else {
+        <h2>Chart settings</h2>
+        <label class="field">Title
+          <input #titleField type="text" maxlength="140" [value]="title" (input)="title = titleField.value">
+        </label>
+        <div class="control-grid">
+          <label class="field">Bars to show
+            <input #count type="number" min="1" max="30" step="1" [value]="options.count"
+              (change)="setCount(count.value); count.value = options.count.toString()">
+          </label>
+          <label class="field">Units
+            <input #units type="text" maxlength="25" placeholder="e.g. kg" [value]="options.units" (input)="setOption('units', units.value)">
+          </label>
+          @if (chartData; as data) {
+            <label class="field">Start date
+              <select #startDate (change)="setRange('start', +startDate.value)">
+                @for (date of data.dates; track date) {
+                  <option [value]="$index" [selected]="$index === start">{{ dateLabel(date) }}</option>
+                }
+              </select>
+            </label>
+            <label class="field">End date
+              <select #endDate (change)="setRange('end', +endDate.value)">
+                @for (date of data.dates; track date) {
+                  <option [value]="$index" [selected]="$index === end">{{ dateLabel(date) }}</option>
+                }
+              </select>
+            </label>
+          }
+        </div>
+
+        <details class="settings-group" open>
+          <summary>Appearance</summary>
+          <div class="control-grid">
+            <label class="field">Palette
+              <select #palette [value]="options.palette" (change)="setOption('palette', $any(palette.value))">
+                @for (name of paletteNames; track name) { <option [selected]="name === options.palette">{{ name }}</option> }
+              </select>
+            </label>
+            <label class="field">Bar spacing
+              <select #spacing [value]="options.spacing" (change)="setOption('spacing', $any(spacing.value))">
+                @for (choice of ['Compact', 'Comfortable', 'Roomy']; track choice) {
+                  <option [selected]="choice === options.spacing">{{ choice }}</option>
+                }
+              </select>
+            </label>
+            <label class="field">Value labels
+              <select #placement [value]="options.valuePlacement" (change)="setOption('valuePlacement', $any(placement.value))">
+                @for (choice of ['Outside', 'Inside']; track choice) {
+                  <option [selected]="choice === options.valuePlacement">{{ choice }}</option>
+                }
+              </select>
+            </label>
+            <label class="field">Number format
+              <select #numberFormat [value]="options.numberFormat" (change)="setOption('numberFormat', $any(numberFormat.value))">
+                @for (choice of ['Auto', 'Whole', 'Decimal', 'Compact']; track choice) {
+                  <option [selected]="choice === options.numberFormat">{{ choice }}</option>
+                }
+              </select>
+            </label>
+            <label class="field">Date format
+              <select #dateStyle [value]="dateFormat" (change)="dateFormat = dateStyle.value">
+                @for (choice of ['Auto', 'Year', 'Full date']; track choice) {
+                  <option [selected]="choice === dateFormat">{{ choice }}</option>
+                }
+              </select>
+            </label>
+          </div>
+          <label class="check-field"><input #images type="checkbox" [checked]="options.showImages" (change)="setOption('showImages', images.checked)"> Show images</label>
+          <label class="check-field"><input #shortLabels type="checkbox" [checked]="options.shortLabels" (change)="setOption('shortLabels', shortLabels.checked)"> Use short labels when available</label>
+        </details>
+
+        @if (chartData; as data) {
+          <details class="settings-group">
+            <summary>Category colors and images</summary>
+            <label class="field">Category
+              <select #categoryField (change)="category = categoryField.value; imageMessage = ''">
+                @for (item of data.categories; track item.name) {
+                  <option [value]="item.name" [selected]="item.name === category">{{ item.name }}</option>
+                }
+              </select>
+            </label>
+            <div class="category-actions">
+              <label class="field color-field">Bar color
+                <input #colorPicker type="color" [value]="categoryColor"
+                  (input)="setCategoryColor(colorPicker.value)">
+              </label>
+              @if (styles.get(category)?.color) {
+                <button type="button" class="text-button" (click)="setCategoryColor()">Use palette</button>
+              }
+            </div>
+            <div class="category-actions">
+              <input #imageFile type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" hidden
+                (change)="setCategoryImage(imageFile)">
+              <button type="button" class="button" (click)="imageFile.click()">Choose image</button>
+              @if (styles.get(category)?.image) {
+                <button type="button" class="text-button" (click)="setCategoryImage()">Remove custom image</button>
+              }
+            </div>
+            @if (imageMessage) { <p class="error" role="alert">{{ imageMessage }}</p> }
+          </details>
+        }
+      }
+    </div>
+  </aside>
+</main>
