@@ -3,6 +3,7 @@ import { categoryImage, CategoryStyle, ChartOptions, paletteColor, palettes, Rac
 import { blankDraft, DataDraft, dateLabel, Field, fields, ImageSlot, readDelimited, readLegacyJson, validateDraft } from './race-data';
 
 const sampleTitle = '1 USD vs. Weakest Currency';
+const emptyDraftMessage = 'Add at least one complete row to preview a chart.';
 const sampleUrl = 'assets/data/data.csv';
 const pageSize = 10;
 const initialOptions: ChartOptions = {
@@ -38,7 +39,13 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   ];
   protected readonly options = { ...initialOptions };
   protected readonly styles = new Map<string, CategoryStyle>();
-  protected title = sampleTitle;
+  private customTitle?: string;
+  protected get title(): string {
+    return this.customTitle ?? (this.activeSource === 'Currency sample' ? sampleTitle : 'Bar chart race');
+  }
+  protected set title(value: string) {
+    this.customTitle = value;
+  }
   protected dateFormat = 'Auto';
   protected speed = 1;
   protected position = 0;
@@ -53,6 +60,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   protected category = '';
   protected showTable = false;
   protected showPaste = false;
+  protected pasteText = '';
   protected page = 0;
   protected loading = false;
   protected dragging = false;
@@ -91,7 +99,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       }
       if (request !== this.request) return;
       this.setDraft(readDelimited(this.sampleText, 'Currency sample'), false);
-      this.applyData(true);
+      this.applyData();
     } catch {
       if (request === this.request) this.dataMessage = 'The currency sample could not be loaded. Try again or upload a CSV.';
     } finally {
@@ -131,11 +139,11 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     }
   }
 
-  protected pasteData(textarea: HTMLTextAreaElement): void {
+  protected pasteData(): void {
     const request = this.beginImport();
     try {
-      this.setDraft(readDelimited(textarea.value, 'Pasted data', true));
-      textarea.value = '';
+      this.setDraft(readDelimited(this.pasteText, 'Pasted data', true));
+      this.pasteText = '';
       this.showPaste = false;
     } catch (error) {
       this.dataMessage = error instanceof Error ? error.message : 'The pasted data could not be read.';
@@ -198,17 +206,16 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     this.page = Math.floor(row / pageSize);
   }
 
-  protected applyData(sample = false): void {
+  protected applyData(): void {
     this.revalidate();
     const { points, mappingIssues, rowIssues } = this.validation;
     if (mappingIssues.length || rowIssues.size) return;
     if (!points.length) {
-      this.dataMessage = 'Add at least one complete row to preview a chart.';
+      this.dataMessage = emptyDraftMessage;
       return;
     }
 
     this.pause();
-    const wasSample = this.activeSource === 'Currency sample';
     this.chartData = new RaceData(points);
     this.activeSource = this.draft.label;
     const names = new Set(this.chartData.categories.map(({ name }) => name));
@@ -216,9 +223,6 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       if (names.has(name)) continue;
       this.releaseImages(style);
       this.styles.delete(name);
-    }
-    if (sample || (wasSample && this.title === sampleTitle)) {
-      this.title = sample ? sampleTitle : 'Bar chart race';
     }
     if (!names.has(this.category)) this.category = this.chartData.categories[0].name;
     this.imageMessage = '';
@@ -249,7 +253,8 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   }
 
   protected get selectedCategory() {
-    return this.chartData?.categories.find(({ name }) => name === this.category);
+    const data = this.chartData;
+    return data?.categoryAt(this.category, data.dates[Math.floor(this.position)]);
   }
 
   protected imageFor(slot: ImageSlot): string {
@@ -310,7 +315,10 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   protected get currentDate(): string {
     const dates = this.chartData?.dates;
     if (!dates) return '';
-    const date = dates[Math.round(this.position)];
+    const index = Math.floor(this.position);
+    const start = dates[index];
+    const end = dates[Math.ceil(this.position)];
+    const date = start + (end - start) * (this.position - index);
     if (this.dateFormat === 'Year') return new Date(date).toISOString().slice(0, 4);
     if (this.dateFormat === 'Full date') return new Date(date).toISOString().slice(0, 10);
     return dateLabel(date);
@@ -367,6 +375,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
 
   private revalidate(): void {
     this.validation = validateDraft(this.draft);
+    if (this.dataMessage === emptyDraftMessage && this.validation.points.length) this.dataMessage = '';
   }
 
   private releaseImages(style: CategoryStyle): void {

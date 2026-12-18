@@ -1,4 +1,4 @@
-import { axisTop, color, format, interpolateNumber, scaleLinear, select } from 'd3';
+import { axisTop, bisector, color, format, interpolateNumber, scaleLinear, select } from 'd3';
 import { DataPoint, ImageSlot } from './race-data';
 
 export const palettes = {
@@ -19,6 +19,8 @@ export interface ChartOptions {
 }
 
 type Category = Pick<DataPoint, 'name' | 'code' | ImageSlot>;
+type DatedCategory = Category & Pick<DataPoint, 'date'>;
+const metadataByDate = bisector<DatedCategory, number>((entry) => entry.date);
 
 export interface CategoryStyle extends Partial<Record<ImageSlot, string | null>> {
   color?: string;
@@ -55,21 +57,29 @@ export class RaceData {
   readonly categories: Category[];
   readonly hasNegativeValues: boolean;
   private readonly values = new Map<number, Map<string, number>>();
+  private readonly metadata = new Map<string, DatedCategory[]>();
   private readonly frames = new Map<number, RankedBar[]>();
 
   constructor(points: DataPoint[]) {
     const categories = new Map<string, Category>();
-    for (const { date, name, value, code, startImage, endImage } of points) {
+    for (const { date, name, value, code, startImage, endImage } of [...points].sort((a, b) => a.date - b.date)) {
       const values = this.values.get(date) ?? new Map<string, number>();
       values.set(name, value);
       this.values.set(date, values);
       const previous = categories.get(name);
-      categories.set(name, {
+      const category = {
         name,
         code: code || previous?.code || '',
         startImage: startImage || previous?.startImage || '',
         endImage: endImage || previous?.endImage || '',
-      });
+      };
+      if (!previous || category.code !== previous.code || category.startImage !== previous.startImage
+        || category.endImage !== previous.endImage) {
+        const history = this.metadata.get(name) ?? [];
+        history.push({ ...category, date });
+        this.metadata.set(name, history);
+        categories.set(name, category);
+      }
     }
     this.dates = [...this.values.keys()].sort((a, b) => a - b);
     this.categories = [...categories.values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -92,7 +102,7 @@ export class RaceData {
       const a = lowerByName.get(name)!;
       const b = upperByName.get(name)!;
       return {
-        ...b,
+        ...a,
         rank: interpolateNumber(Math.min(a.rank, count), Math.min(b.rank, count))(fraction),
         value: interpolateNumber(a.value, b.value)(fraction),
         opacity: interpolateNumber(
@@ -110,7 +120,7 @@ export class RaceData {
     const upper = this.values.get(this.dates[Math.ceil(position)])!;
     const fraction = position % 1;
     const bars = this.categories.map((category, index) => ({
-      ...category,
+      ...this.categoryAt(category.name, this.dates[Math.floor(position)]),
       index,
       rank: 0,
       value: interpolateNumber(lower.get(category.name) ?? 0, upper.get(category.name) ?? 0)(fraction),
@@ -121,6 +131,11 @@ export class RaceData {
     if (this.frames.size >= 4) this.frames.delete(this.frames.keys().next().value!);
     this.frames.set(index, bars);
     return bars;
+  }
+
+  categoryAt(name: string, date: number): Category {
+    const history = this.metadata.get(name)!;
+    return history[Math.max(0, metadataByDate.right(history, date) - 1)];
   }
 }
 
@@ -163,6 +178,8 @@ export class RaceChart {
       [leftGutter, width - rightGutter]);
     const xValue = (value: number) => x(value / scaleLimit);
     const ticks = x.ticks(width < 500 ? 3 : 5);
+    const tickLabels = ticks.map((tick) => compactNumber.format(tick * scaleLimit));
+    const useCompactTicks = new Set(tickLabels).size === ticks.length;
     const numberFormatter = options.numberFormat === 'Whole' ? format(',d')
       : options.numberFormat === 'Decimal' ? format(',.2f')
       : options.numberFormat === 'Compact' ? (value: number) => compactNumber.format(value)
@@ -170,7 +187,8 @@ export class RaceChart {
 
     this.svg.attr('viewBox', `0 0 ${width} ${height}`).attr('height', height);
     this.axis.attr('transform', `translate(0,${top - 4})`).call(
-      axisTop(x).tickValues(ticks).tickFormat((value) => compactNumber.format(Number(value) * scaleLimit))
+      axisTop(x).tickValues(ticks).tickFormat((value, index) =>
+        useCompactTicks ? tickLabels[index] : String(Number(value) * scaleLimit))
         .tickSizeInner(-(height - top)).tickSizeOuter(0).tickPadding(6),
     );
 

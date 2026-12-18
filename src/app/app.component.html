@@ -77,8 +77,9 @@
         @if (showPaste) {
           <div class="paste-box">
             <label for="paste-data">Paste CSV or spreadsheet cells, including headers</label>
-            <textarea #paste id="paste-data" rows="4" placeholder="date,name,value"></textarea>
-            <button type="button" class="button" (click)="pasteData(paste)">Preview pasted data</button>
+            <textarea #paste id="paste-data" rows="4" placeholder="date,name,value"
+              [value]="pasteText" (input)="pasteText = paste.value"></textarea>
+            <button type="button" class="button" (click)="pasteData()">Preview pasted data</button>
           </div>
         }
         @if (dataMessage) { <p class="error" role="alert">{{ dataMessage }}</p> }
@@ -273,13 +274,14 @@
                   @if (image) { <img [src]="image" alt="" width="36" height="36" (error)="$any($event.target).hidden = true" (load)="$any($event.target).hidden = false"> }
                   <input #imageFile type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" hidden
                     (change)="chooseCategoryImage(slot.key, imageFile)">
-                  <button type="button" class="button" [attr.aria-label]="'Choose ' + slot.label.toLowerCase()"
-                    (click)="imageFile.click()">{{ image ? 'Replace image' : 'Choose image' }}</button>
+                  @let imageAction = image ? 'Replace image' : 'Choose image';
+                  <button type="button" class="button" [attr.aria-label]="imageAction + ' (' + slot.label.toLowerCase() + ')'"
+                    (click)="imageFile.click()">{{ imageAction }}</button>
                   @if (image) {
                     <button type="button" class="text-button" [attr.aria-label]="'Remove ' + slot.label.toLowerCase()"
                       (click)="setCategoryImage(slot.key, null)">Remove</button>
                   }
-                  @if (selectedCategory?.[slot.key] && styles.get(category)?.[slot.key] !== undefined) {
+                  @if (styles.get(category)?.[slot.key] !== undefined) {
                     <button type="button" class="text-button" [attr.aria-label]="'Restore ' + slot.label.toLowerCase() + ' from data'"
                       (click)="setCategoryImage(slot.key, undefined)">Use data image</button>
                   }

@@ -37,7 +37,8 @@ export function blankDraft(): DataDraft {
 
 export function readDelimited(text: string, label: string, fromClipboard = false): DataDraft {
   const source = text.replace(/^\uFEFF/, '');
-  const parse = fromClipboard && source.split(/\r?\n/, 1)[0].includes('\t')
+  const firstLine = fromClipboard ? source.replace(/^(?:[^\S\r\n]*[\r\n])+/, '').split(/[\r\n]/, 1)[0] : '';
+  const parse = firstLine.includes('\t')
     ? tsvParseRows
     : csvParseRows;
   const [headers, ...rows] = parse(source).filter((row) => row.some((cell) => cell.trim()));
@@ -134,8 +135,12 @@ function parseDate(value: string): number | undefined {
 
 function imageSource(value: string): string {
   if (/^[\w.-]+\.(?:png|jpe?g|webp|gif|avif)$/i.test(value)) return `assets/images/${value}`;
-  if (/^https:\/\/[^\s]+$/i.test(value)) return value;
-  return '';
+  if (!/^https:\/\/[^\s]+$/i.test(value)) return '';
+  try {
+    return new URL(value).protocol === 'https:' ? value : '';
+  } catch {
+    return '';
+  }
 }
 
 export function dateLabel(date: number): string {
